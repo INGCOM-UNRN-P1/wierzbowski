@@ -2,23 +2,35 @@
 
 import re
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
-from wierzbowski.core.masking import enmascarar_para_includes
+from typing import Dict, List, Set
+from wierzbowski.core.masking import enmascarar_bloques_inactivos
 from wierzbowski.core.models import HeaderNode, CircularDependency
 
 INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s+(["<])([^">]+)[">]', re.MULTILINE)
 
 
 def extract_includes(file_content: str, incluir_sistema: bool = True) -> List[str]:
-    """Extrae los archivos incluidos en un fuente C o H que realmente cuentan.
+    """Extrae los archivos incluidos en un fuente C o H usando `yutani.ts_queries`.
 
-    Se ignoran los `#include` que están dentro de comentarios o de un bloque
-    `#if 0`: el compilador no los ve, y contarlos inventaba dependencias y
-    ciclos inexistentes. Con `incluir_sistema=False` se omiten también los
-    `#include <...>` (cabeceras del sistema, que no son parte del proyecto).
+    Ignora `#include` dentro de comentarios o de un bloque `#if 0`. Con
+    `incluir_sistema=False` se omiten también `#include <...>`.
     """
-    encontrados = INCLUDE_PATTERN.findall(enmascarar_para_includes(file_content))
-    return [nombre for delim, nombre in encontrados if incluir_sistema or delim == '"']
+    try:
+        from yutani.ts_queries import ejecutar_consulta, texto_nodo
+
+        matches = ejecutar_consulta(file_content, "(preproc_include path: (_) @path)", filtrar_if0=True)
+        resultado: List[str] = []
+        for match in matches:
+            for nodo in match.get("path", []):
+                crudo = texto_nodo(nodo).strip()
+                if crudo.startswith('"') and crudo.endswith('"') and len(crudo) >= 2:
+                    resultado.append(crudo[1:-1])
+                elif incluir_sistema and crudo.startswith("<") and crudo.endswith(">") and len(crudo) >= 2:
+                    resultado.append(crudo[1:-1])
+        return resultado
+    except ImportError:
+        encontrados = INCLUDE_PATTERN.findall(enmascarar_bloques_inactivos(file_content))
+        return [nombre for delim, nombre in encontrados if incluir_sistema or delim == '"']
 
 
 def build_dependency_graph(directory: Path) -> Dict[str, HeaderNode]:
